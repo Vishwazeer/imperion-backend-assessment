@@ -1,3 +1,11 @@
+x-app: &app
+  build:
+    context: .
+  env_file:
+    - .env
+  volumes:
+    - .:/app
+
 services:
   postgres:
     image: postgres:15-alpine
@@ -36,22 +44,45 @@ services:
       timeout: 5s
       retries: 10
 
-  api:
-    build:
-      context: .
-    command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
-    env_file:
-      - .env
-    ports:
-      - "8000:8000"
-    volumes:
-      - .:/app
+  # One-shot: schema via Alembic (never create_all) + demo tenants. Others wait for it.
+  migrate:
+    <<: *app
+    command: sh -c "alembic upgrade head && python -m app.scripts.seed"
     depends_on:
       postgres:
         condition: service_healthy
+
+  api:
+    <<: *app
+    command: uvicorn app.main:app --host 0.0.0.0 --port 8000
+    ports:
+      - "8000:8000"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
       redis:
         condition: service_healthy
       mock_services:
+        condition: service_healthy
+
+  worker:
+    <<: *app
+    command: celery -A app.workers.celery_app worker --loglevel=INFO --concurrency=4
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+      mock_services:
+        condition: service_healthy
+
+  beat:
+    <<: *app
+    command: celery -A app.workers.celery_app beat --loglevel=INFO --schedule=/tmp/celerybeat-schedule
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
         condition: service_healthy
 
 volumes:
