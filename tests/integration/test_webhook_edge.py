@@ -3,9 +3,12 @@ import asyncio
 import statistics
 import time
 
+import pytest
 from sqlalchemy import text
 
 from tests.integration.conftest import lead_body
+
+pytestmark = [pytest.mark.integration, pytest.mark.asyncio(loop_scope="session")]
 
 
 async def _count_leads(admin_engine, tenant_id, external_id) -> int:

@@ -3,6 +3,7 @@ import asyncio
 import uuid
 
 import httpx
+import pytest
 from sqlalchemy import select
 
 from app.config import settings
@@ -10,6 +11,8 @@ from app.db import tenant_session
 from app.models import Lead
 from app.services.legacy_processor import forward_to_crm, process_legacy_lead_forward
 from tests.integration.conftest import lead_body
+
+pytestmark = [pytest.mark.integration, pytest.mark.asyncio(loop_scope="session")]
 
 
 async def _legacy(app_sm, tenant_id, payload):

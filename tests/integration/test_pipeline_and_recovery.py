@@ -15,6 +15,8 @@ from app.services.qualification import EVENT_TYPE, delivery_id_for
 from app.workers.tasks import reconcile_task
 from tests.integration.conftest import lead_body
 
+pytestmark = [pytest.mark.integration, pytest.mark.asyncio(loop_scope="session")]
+
 CRM_OK = f"{settings.MOCK_CRM_URL}?fail_first=0"
 
 

@@ -25,14 +25,9 @@ API_URL = os.environ.get("TEST_API_URL", "http://localhost:8000")
 _mock = urlsplit(settings.MOCK_CRM_URL)
 MOCK_URL = f"{_mock.scheme}://{_mock.netloc}"
 
-pytestmark = pytest.mark.integration
-
-
-def pytest_collection_modifyitems(items):
-    for item in items:
-        if "integration" in str(item.fspath):
-            item.add_marker(pytest.mark.integration)
-            item.add_marker(pytest.mark.asyncio(loop_scope="session"))
+# Every integration module declares:
+#   pytestmark = [pytest.mark.integration, pytest.mark.asyncio(loop_scope="session")]
+# so tests share the event loop of the session-scoped fixtures (engines, HTTP clients).
 
 
 @pytest.fixture(scope="session", autouse=True)
@@ -41,7 +36,13 @@ def _require_stack():
         httpx.get(f"{API_URL}/health", timeout=3).raise_for_status()
         httpx.get(f"{MOCK_URL}/mock-crm/stats", timeout=3).raise_for_status()
     except Exception as exc:  # noqa: BLE001
-        pytest.skip(f"live stack not reachable ({type(exc).__name__}); run via docker compose", allow_module_level=True)
+        pytest.skip(f"live stack not reachable ({type(exc).__name__}); run via docker compose")
+    # `docker compose up -d` returns before the Celery worker has connected; wait for it.
+    deadline = time.monotonic() + 90
+    while httpx.get(f"{API_URL}/health/ready", timeout=5).status_code != 200:
+        if time.monotonic() > deadline:
+            pytest.fail(f"stack never became ready: {httpx.get(f'{API_URL}/health/ready', timeout=5).text}")
+        time.sleep(1)
 
 
 @dataclass

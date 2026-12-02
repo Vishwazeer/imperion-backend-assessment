@@ -12,6 +12,8 @@ from app.services.delivery import dispatch_outbox
 from app.services.qualification import run_qualification
 from tests.integration.conftest import lead_body
 
+pytestmark = [pytest.mark.integration, pytest.mark.asyncio(loop_scope="session")]
+
 
 @pytest.fixture(scope="module")
 async def two_tenants(make_tenant, post_webhook, wait_status):
