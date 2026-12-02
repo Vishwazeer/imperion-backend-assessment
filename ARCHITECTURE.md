@@ -231,7 +231,8 @@ enqueues. Responses: 404 for an unknown or other tenant's lead, 409 if nothing i
   `correlation_id`, `tenant_id` and `lead_id`.
 * Correlation: the `X-Correlation-ID` request header is used if it matches `[A-Za-z0-9._-]{1,100}`;
   otherwise a new id is generated. It is echoed in the response, stored on the lead and outbox row,
-  sent as a Celery message header (`headers={"correlation_id": …}`, re-sent on `retry`), and sent to
+  sent as a Celery message header (`headers={"imperion_correlation_id": …}`, re-sent on `retry`; not `correlation_id`, which Celery
+  uses internally for the task id), and sent to
   the CRM as `X-Correlation-ID` (`test_correlation_id_propagates_from_webhook_to_crm`).
 * Never logged: webhook secrets, API keys, Authorization headers, raw payloads, email/name/message.
   Keys named like secrets are force-redacted by the formatter. Transport errors log only the

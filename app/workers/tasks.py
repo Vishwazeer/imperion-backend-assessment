@@ -17,6 +17,9 @@ from app.services.qualification import mark_failed_permanent, record_transient_e
 from app.workers.celery_app import celery_app
 
 logger = logging.getLogger(__name__)
+# NOT "correlation_id": Celery already uses that message property for the task id, and
+# request.get("correlation_id") silently returns the task id instead of our header.
+CID_HEADER = "imperion_correlation_id"
 _loop: asyncio.AbstractEventLoop | None = None
 _sm = None
 
@@ -39,18 +42,18 @@ def sessionmaker() -> Any:
 
 @task_prerun.connect
 def _bind_log_context(task: Any = None, args: tuple = (), **_: Any) -> None:
-    correlation_id_var.set(task.request.get("correlation_id") if task else None)
+    correlation_id_var.set(task.request.get(CID_HEADER) if task else None)
     tenant_id_var.set(args[0] if len(args) > 0 else None)
     lead_id_var.set(None)
 
 
 def enqueue_qualification(tenant_id: uuid.UUID, lead_id: uuid.UUID, correlation_id: str | None) -> None:
-    qualify_lead_task.apply_async(args=[str(tenant_id), str(lead_id)], headers={"correlation_id": correlation_id})
+    qualify_lead_task.apply_async(args=[str(tenant_id), str(lead_id)], headers={CID_HEADER: correlation_id})
 
 
 def enqueue_dispatch(tenant_id: uuid.UUID, outbox_id: uuid.UUID, correlation_id: str | None, countdown: float = 0) -> None:
     dispatch_outbox_task.apply_async(
-        args=[str(tenant_id), str(outbox_id)], headers={"correlation_id": correlation_id}, countdown=countdown
+        args=[str(tenant_id), str(outbox_id)], headers={CID_HEADER: correlation_id}, countdown=countdown
     )
 
 
@@ -59,7 +62,7 @@ def enqueue_dispatch(tenant_id: uuid.UUID, outbox_id: uuid.UUID, correlation_id:
 def qualify_lead_task(self: Any, tenant_id: str, lead_id: str) -> str:
     tid, lid = uuid.UUID(tenant_id), uuid.UUID(lead_id)
     lead_id_var.set(lead_id)
-    cid = self.request.get("correlation_id")
+    cid = self.request.get(CID_HEADER)
     sm = sessionmaker()
     try:
         outbox_id = run_async(run_qualification(sm, tid, lid))
@@ -72,7 +75,7 @@ def qualify_lead_task(self: Any, tenant_id: str, lead_id: str) -> str:
         log_event(logger, "qualification.transient_retry", logging.WARNING, error=str(exc),
                   retry=self.request.retries + 1, retry_in=round(delay, 2))
         # Re-send the correlation header explicitly; retries must stay traceable.
-        raise self.retry(countdown=delay, exc=exc, headers={"correlation_id": cid})
+        raise self.retry(countdown=delay, exc=exc, headers={CID_HEADER: cid})
     except (MalformedLLMOutput, PermanentLLMError) as exc:
         run_async(mark_failed_permanent(sm, tid, lid, f"{type(exc).__name__}: {exc}"))
         return "failed_permanent"
@@ -85,7 +88,7 @@ def qualify_lead_task(self: Any, tenant_id: str, lead_id: str) -> str:
 @celery_app.task(bind=True, name="outbox.dispatch", soft_time_limit=30, time_limit=45)
 def dispatch_outbox_task(self: Any, tenant_id: str, outbox_id: str) -> str:
     tid, oid = uuid.UUID(tenant_id), uuid.UUID(outbox_id)
-    cid = self.request.get("correlation_id")
+    cid = self.request.get(CID_HEADER)
     outcome, delay = run_async(dispatch_outbox(sessionmaker(), tid, oid, cid))
     if outcome == "retry":
         # If this message is lost, the reconciler still finds the overdue PENDING row.
